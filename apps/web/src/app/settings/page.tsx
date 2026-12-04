@@ -1,4 +1,4 @@
-import { getPool, type SearchContext } from "@flyer-watch/core";
+import { getSearchContext, getUser } from "@flyer-watch/core";
 import { saveEmailAddress, saveOnboarding, sendTestEmailForCurrentUser } from "../actions";
 import { requireSession } from "../session";
 
@@ -6,8 +6,8 @@ export const dynamic = "force-dynamic";
 
 export default async function SettingsPage() {
   const session = await requireSession();
-  const user = await loadUser(session.userId);
-  const ctx = await loadSearchContext(session.userId, user?.postal_code ?? "V6B 1A1");
+  const user = getUser(session.userId);
+  const ctx = getSearchContext(session.userId, user?.postal_code ?? "V6B 1A1");
 
   return (
     <main className="shell">
@@ -86,27 +86,4 @@ export default async function SettingsPage() {
       </div>
     </main>
   );
-}
-
-async function loadUser(userId: string): Promise<{ email: string | null; postal_code: string } | null> {
-  const result = await getPool().query<{ email: string | null; postal_code: string }>(
-    "select email, postal_code from users where id = $1",
-    [userId]
-  );
-  return result.rows[0] ?? null;
-}
-
-async function loadSearchContext(userId: string, postalCode: string): Promise<SearchContext> {
-  const result = await getPool().query<{ source: string; store_id: string }>(
-    "select source, store_id from user_stores where user_id = $1",
-    [userId]
-  );
-  return {
-    postalCode,
-    storeIds: result.rows.reduce<SearchContext["storeIds"]>((acc, row) => {
-      const source = row.source as keyof SearchContext["storeIds"];
-      acc[source] = [...(acc[source] ?? []), row.store_id];
-      return acc;
-    }, {})
-  };
 }

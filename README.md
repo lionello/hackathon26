@@ -1,8 +1,13 @@
 # Flyer Watch
 
 Multi-user supermarket flyer watcher for Vancouver BC. The web app renders
-Postgres-cached flyer data only; the worker owns scraping, cache warming, vision
+cached flyer data only; the worker owns scraping, cache warming, vision
 extraction, and SMTP email digests.
+
+Everything is stored in a single SQLite file (`node:sqlite`, no native build). Flyerping is
+**single-instance by design**: the worker loop runs inside the web server process
+(`apps/web/src/instrumentation.ts`), and job wake-ups / live page refreshes use an in-memory
+event bus instead of Postgres `LISTEN/NOTIFY`. Do not run more than one replica.
 
 <img width="1128" height="610" alt="image" src="https://github.com/user-attachments/assets/ca2c2261-9905-42d0-b70f-61920198d337" />
 
@@ -14,18 +19,26 @@ pnpm install
 pnpm build
 ```
 
-For local development with Postgres:
+Without Docker, run the web app directly (it also starts the worker). Needs Node 22.13+
+(24 in the Docker image):
+
+```sh
+export DATABASE_PATH=./data/flyerping.db SESSION_SECRET=dev PUBLIC_BASE_URL=http://localhost:3000
+pnpm --filter @flyer-watch/web dev
+```
+
+Or with Docker:
 
 ```sh
 docker compose -f compose.yaml -f compose.local.yaml up --build
 ```
 
-The web app runs on port `3000`; the worker listens for warm jobs and runs a
-periodic sweep.
+The web app runs on port `3000`; the in-process worker handles warm jobs and runs a
+periodic sweep. The schema is created on first start.
 
 ## Required environment
 
-- `DATABASE_URL`
+- `DATABASE_PATH` (SQLite file, default `data/flyerping.db`; `/data/flyerping.db` in compose)
 - `PUBLIC_BASE_URL`
 - `SESSION_SECRET`
 - `CONSENTKEYS_ISSUER_URL`
