@@ -23,7 +23,7 @@ Without Docker, run the web app directly (it also starts the worker). Needs Node
 (24 in the Docker image):
 
 ```sh
-export DATABASE_PATH=./data/flyerping.db SESSION_SECRET=dev PUBLIC_BASE_URL=http://localhost:3000
+export DATABASE_PATH=$PWD/data/flyerping.db SESSION_SECRET=dev PUBLIC_BASE_URL=http://localhost:3000
 pnpm --filter @flyer-watch/web dev
 ```
 

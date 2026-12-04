@@ -7,6 +7,10 @@ import test, { after } from "node:test";
 const dir = mkdtempSync(join(tmpdir(), "flyerping-test-"));
 process.env.DATABASE_PATH = join(dir, "test.db");
 process.env.WORKER_SWEEP_HOURS = "1";
+// Nothing listens on port 1, so sending a digest fails fast and deterministically.
+process.env.SMTP_HOST = "127.0.0.1";
+process.env.SMTP_PORT = "1";
+process.env.MAIL_FROM = "test@example.com";
 
 const core = await import("./index.js");
 
@@ -135,4 +139,51 @@ test("recoverRunningJobs requeues jobs left running by a crash", async () => {
   core.enqueueWarmUserJob(userId); // wakes the already-started worker, which drains both jobs
   await new Promise((resolve) => setTimeout(resolve, 300));
   assert.ok(core.listRecentJobs(userId).every((j) => j.status === "done"));
+});
+
+test("a failing job is retried later, then marked failed after the last attempt", async () => {
+  const { id: userId } = core.upsertUser("sub-8", "fail@example.com");
+  core.addWatchItem(userId, "milk");
+  // Seed every source's cache so no network is touched; the digest email is what fails.
+  await core.setCachedItems("flipp", core.cacheKey("milk", { postalCode: "V6B 1A1" }), [item("m1")], 60);
+  await core.setCachedItems("wholefoods", core.cacheKey("milk", { storeIds: ["10244"] }), [], 60);
+  await core.setCachedItems("sungiven", core.cacheKey("milk", { storeIds: ["vancouver"] }), [], 60);
+
+  const nextEvent = () =>
+    new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("no user event")), 10000);
+      const off = core.onUserEvent(userId, () => {
+        clearTimeout(timer);
+        off();
+        resolve();
+      });
+    });
+
+  let event = nextEvent();
+  const before = Date.now();
+  core.enqueueWarmUserJob(userId);
+  await event;
+
+  let [job] = core.listRecentJobs(userId);
+  assert.equal(job?.status, "pending", "requeued for retry");
+  assert.equal(job?.attempts, 1);
+  assert.ok(job?.last_error);
+  const delay = job!.run_after.getTime() - before;
+  assert.ok(delay > 4.9 * 60_000 && delay < 5.1 * 60_000, `retry in ~5 minutes, got ${delay}ms`);
+  assert.deepEqual(core.getUserJobStatus(userId), { pending: true, lastError: null });
+
+  // Make the retry due on its last attempt. (The first attempt already recorded the match as
+  // notified, so clear that to make the retry try to send again.)
+  core.run("delete from notifications_sent where user_id = ?", userId);
+  core.run("update worker_jobs set attempts = 4, run_after = 0 where user_id = ?", userId);
+  event = nextEvent();
+  core.enqueueWarmUserJob(userId);
+  await event;
+
+  const jobs = core.listRecentJobs(userId);
+  const failed = jobs.find((j) => j.attempts === 5);
+  assert.equal(failed?.status, "failed");
+  assert.ok(failed?.last_error);
+  const status = core.getUserJobStatus(userId);
+  assert.equal(status.lastError?.message, failed?.last_error);
 });
