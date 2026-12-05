@@ -1,4 +1,4 @@
-import { getOidcConfig, getOptionalEnv, getPool, oidc, sessionCookieName, sessionCookieOptions, signSession } from "@flyer-watch/core";
+import { getOidcConfig, getOptionalEnv, oidc, sessionCookieName, sessionCookieOptions, signSession, upsertUser } from "@flyer-watch/core";
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 
@@ -29,7 +29,7 @@ export async function GET(request: Request) {
       return redirectToAuthError("Missing user key", "ConsentKeys did not return a subject claim for this sign-in.");
     }
     const email = typeof claims.email === "string" ? claims.email : null;
-    const user = await upsertUser(sub, email);
+    const user = upsertUser(sub, email);
     const response = NextResponse.redirect(getOptionalEnv("PUBLIC_BASE_URL", "http://localhost:3000"));
     response.cookies.set(sessionCookieName, signSession({ userId: user.id, consentkeysSub: sub }), {
       path: "/",
@@ -44,18 +44,6 @@ export async function GET(request: Request) {
   } catch (error) {
     return redirectToAuthError("Sign-in failed", authErrorDetails(error));
   }
-}
-
-async function upsertUser(sub: string, email: string | null): Promise<{ id: string }> {
-  const result = await getPool().query<{ id: string }>(
-    `insert into users(consentkeys_sub, email)
-     values ($1, $2)
-     on conflict(consentkeys_sub)
-     do update set email = coalesce(excluded.email, users.email), updated_at = now()
-     returning id`,
-    [sub, email]
-  );
-  return result.rows[0]!;
 }
 
 function redirectToAuthError(message: string, details: string): NextResponse {

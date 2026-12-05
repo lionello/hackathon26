@@ -1,26 +1,62 @@
-import { Pool, type PoolClient } from "pg";
-import { getRequiredEnv } from "./env.js";
+import { randomUUID } from "node:crypto";
+import { mkdirSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { DatabaseSync, type SQLInputValue } from "node:sqlite";
+import { getOptionalEnv } from "./env.js";
+import { schema } from "./schema.js";
 
-let pool: Pool | undefined;
+// Single-instance deployment: one SQLite file, one process (web + in-process worker).
+// Next may bundle this module more than once, so the connection lives on globalThis.
+const globalDb = globalThis as typeof globalThis & { __flyerDb?: DatabaseSync };
 
-export function getPool(): Pool {
-  pool ??= new Pool({ connectionString: getRequiredEnv("DATABASE_URL") });
-  return pool;
-}
-
-export async function withClient<T>(fn: (client: PoolClient) => Promise<T>): Promise<T> {
-  const client = await getPool().connect();
-  try {
-    return await fn(client);
-  } finally {
-    client.release();
+export function getDb(): DatabaseSync {
+  if (!globalDb.__flyerDb) {
+    const path = resolve(getOptionalEnv("DATABASE_PATH") || "data/flyerping.db");
+    mkdirSync(dirname(path), { recursive: true });
+    const db = new DatabaseSync(path);
+    db.exec("pragma journal_mode = wal; pragma synchronous = normal; pragma busy_timeout = 5000; pragma foreign_keys = on;");
+    db.exec(schema);
+    globalDb.__flyerDb = db;
   }
+  return globalDb.__flyerDb;
 }
 
-export function userNotifyChannel(userId: string): string {
-  return `user_events_${userId.replaceAll("-", "_")}`;
+export function closeDb(): void {
+  globalDb.__flyerDb?.close();
+  delete globalDb.__flyerDb;
 }
 
-export async function notifyUser(userId: string): Promise<void> {
-  await getPool().query("select pg_notify($1, $2)", [userNotifyChannel(userId), "deals"]);
+export function newId(): string {
+  return randomUUID();
+}
+
+export function all<T>(sql: string, ...params: SQLInputValue[]): T[] {
+  return getDb().prepare(sql).all(...params) as T[];
+}
+
+export function get<T>(sql: string, ...params: SQLInputValue[]): T | undefined {
+  return getDb().prepare(sql).get(...params) as T | undefined;
+}
+
+/** Runs a write and returns the number of affected rows. */
+export function run(sql: string, ...params: SQLInputValue[]): number {
+  return Number(getDb().prepare(sql).run(...params).changes);
+}
+
+/**
+ * Runs `fn` in a transaction. `fn` must be synchronous: the connection is shared by
+ * every request in the process, so awaiting inside a transaction would let unrelated
+ * writes land inside it.
+ */
+export function transaction<T>(fn: () => T): T {
+  const db = getDb();
+  db.exec("begin immediate");
+  try {
+    const result = fn();
+    db.exec("commit");
+    return result;
+  } catch (error) {
+    db.exec("rollback");
+    throw error;
+  }
 }

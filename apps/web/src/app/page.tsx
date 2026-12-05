@@ -1,4 +1,4 @@
-import { findMatches, getPool, getUserJobStatus, type SearchContext, type WatchItem } from "@flyer-watch/core";
+import { findMatches, getSearchContext, getUser, getUserJobStatus, listWatchItems } from "@flyer-watch/core";
 import { addWatchItem, removeWatchItem, updateWatchItem } from "./actions";
 import { getSession } from "./session";
 import { Landing } from "./components/landing";
@@ -14,12 +14,12 @@ export default async function HomePage() {
     return <Landing />;
   }
 
-  const user = await loadUser(session.userId);
-  const watchItems = await loadWatchItems(session.userId);
-  const ctx = await loadSearchContext(session.userId, user?.postal_code ?? "V6B 1A1");
+  const user = getUser(session.userId);
+  const watchItems = listWatchItems(session.userId);
+  const ctx = getSearchContext(session.userId, user?.postal_code ?? "V6B 1A1");
   const matches = await findMatches(watchItems, ctx, { cacheOnly: true });
   const matchesByWatchItem = groupMatchesByWatchItem(matches);
-  const jobStatus = await getUserJobStatus(session.userId);
+  const jobStatus = getUserJobStatus(session.userId);
 
   const availableDeals = matches.filter(({ item }) => item.price !== null);
   const storeCount = new Set(matches.map(({ item }) => item.store)).size;
@@ -160,28 +160,6 @@ export default async function HomePage() {
       </div>
     </main>
   );
-}
-
-async function loadUser(userId: string): Promise<{ email: string | null; postal_code: string } | null> {
-  const result = await getPool().query<{ email: string | null; postal_code: string }>("select email, postal_code from users where id = $1", [userId]);
-  return result.rows[0] ?? null;
-}
-
-async function loadWatchItems(userId: string): Promise<WatchItem[]> {
-  const result = await getPool().query<WatchItem>("select * from watch_items where user_id = $1 order by created_at", [userId]);
-  return result.rows;
-}
-
-async function loadSearchContext(userId: string, postalCode: string): Promise<SearchContext> {
-  const result = await getPool().query<{ source: string; store_id: string }>("select source, store_id from user_stores where user_id = $1", [userId]);
-  return {
-    postalCode,
-    storeIds: result.rows.reduce<SearchContext["storeIds"]>((acc, row) => {
-      const source = row.source as keyof SearchContext["storeIds"];
-      acc[source] = [...(acc[source] ?? []), row.store_id];
-      return acc;
-    }, {})
-  };
 }
 
 function groupMatchesByWatchItem(matches: Awaited<ReturnType<typeof findMatches>>) {
