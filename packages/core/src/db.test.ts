@@ -67,8 +67,11 @@ test("watch items keep insertion order and deleting one cascades to notification
   assert.deepEqual(items.map((w) => w.query), ["milk", "eggs", "bread"]);
 
   const matches = items.map((watchItem) => ({ watchItem, item: item("x") }));
-  assert.equal(core.markUnsent(userId, matches).length, 3);
-  assert.equal(core.markUnsent(userId, matches).length, 0, "second pass is fully deduped");
+  assert.equal(core.findUnsent(userId, matches).length, 3);
+  assert.equal(core.findUnsent(userId, matches).length, 3, "finding does not record anything");
+  core.markSent(userId, matches);
+  core.markSent(userId, matches); // idempotent
+  assert.equal(core.findUnsent(userId, matches).length, 0, "second pass is fully deduped");
 
   core.removeWatchItem(userId, items[0]!.id);
   const left = core.get<{ n: number }>("select count(*) n from notifications_sent where user_id = ?", userId);
@@ -172,9 +175,10 @@ test("a failing job is retried later, then marked failed after the last attempt"
   assert.ok(delay > 4.9 * 60_000 && delay < 5.1 * 60_000, `retry in ~5 minutes, got ${delay}ms`);
   assert.deepEqual(core.getUserJobStatus(userId), { pending: true, lastError: null });
 
-  // Make the retry due on its last attempt. (The first attempt already recorded the match as
-  // notified, so clear that to make the retry try to send again.)
-  core.run("delete from notifications_sent where user_id = ?", userId);
+  // A failed send must not record the match as notified, or the retry would drop the digest.
+  assert.equal(core.get<{ n: number }>("select count(*) n from notifications_sent where user_id = ?", userId)?.n, 0);
+
+  // Make the retry due on its last attempt.
   core.run("update worker_jobs set attempts = 4, run_after = 0 where user_id = ?", userId);
   event = nextEvent();
   core.enqueueWarmUserJob(userId);
@@ -186,4 +190,24 @@ test("a failing job is retried later, then marked failed after the last attempt"
   assert.ok(failed?.last_error);
   const status = core.getUserJobStatus(userId);
   assert.equal(status.lastError?.message, failed?.last_error);
+});
+
+test("a successful digest records its matches so they are not sent again", async () => {
+  const { id: userId } = core.upsertUser("sub-9", null); // no email: sendDealDigest is a no-op that succeeds
+  core.addWatchItem(userId, "butter");
+  await core.setCachedItems("flipp", core.cacheKey("butter", { postalCode: "V6B 1A1" }), [item("b1")], 60);
+  await core.setCachedItems("wholefoods", core.cacheKey("butter", { storeIds: ["10244"] }), [], 60);
+  await core.setCachedItems("sungiven", core.cacheKey("butter", { storeIds: ["vancouver"] }), [], 60);
+
+  const done = new Promise<void>((resolve) => {
+    const off = core.onUserEvent(userId, () => {
+      off();
+      resolve();
+    });
+  });
+  core.enqueueWarmUserJob(userId);
+  await done;
+
+  assert.equal(core.listRecentJobs(userId)[0]?.status, "done");
+  assert.equal(core.get<{ n: number }>("select count(*) n from notifications_sent where user_id = ?", userId)?.n, 1);
 });

@@ -83,21 +83,38 @@ export function saveOnboarding(
   });
 }
 
-/** Records the matches as notified and returns only the ones not sent before. */
-export function markUnsent(userId: string, matches: DealMatch[]): DealMatch[] {
-  const now = Date.now();
-  return transaction(() =>
-    matches.filter(
-      (match) =>
-        run(
-          `insert or ignore into notifications_sent(user_id, watch_item_id, source, source_item_id, sent_at)
-           values (?, ?, ?, ?, ?)`,
-          userId,
-          match.watchItem.id,
-          match.item.source,
-          match.item.source_item_id,
-          now
-        ) > 0
-    )
+/** Returns the matches that have not been notified yet, without recording anything. */
+export function findUnsent(userId: string, matches: DealMatch[]): DealMatch[] {
+  return matches.filter(
+    (match) =>
+      !get(
+        `select 1 from notifications_sent
+         where user_id = ? and watch_item_id = ? and source = ? and source_item_id = ?`,
+        userId,
+        match.watchItem.id,
+        match.item.source,
+        match.item.source_item_id
+      )
   );
+}
+
+/**
+ * Records the matches as notified. Call this only after the digest has been delivered, so a
+ * failed send is retried with the same matches instead of being silently dropped.
+ */
+export function markSent(userId: string, matches: DealMatch[]): void {
+  const now = Date.now();
+  transaction(() => {
+    for (const match of matches) {
+      run(
+        `insert or ignore into notifications_sent(user_id, watch_item_id, source, source_item_id, sent_at)
+         values (?, ?, ?, ?, ?)`,
+        userId,
+        match.watchItem.id,
+        match.item.source,
+        match.item.source_item_id,
+        now
+      );
+    }
+  });
 }

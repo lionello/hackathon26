@@ -4,7 +4,7 @@ import { sendDealDigest } from "./email/smtp.js";
 import { notifyUser, onJobsEnqueued } from "./events.js";
 import { JOB_RETRY_DELAY_MS, MAX_JOB_ATTEMPTS } from "./jobs.js";
 import { findMatches } from "./matches.js";
-import { getSearchContext, getUser, listWatchItems, markUnsent } from "./repo.js";
+import { getSearchContext, findUnsent, getUser, listWatchItems, markSent } from "./repo.js";
 
 type LogLevel = "info" | "warn" | "error";
 
@@ -195,12 +195,14 @@ async function warmUser(userId: string): Promise<void> {
   const matches = await findMatches(watchItems, ctx, { cacheOnly: false });
   log("info", "warm_matches_found", { userId, matches: matches.length, durationMs: Date.now() - matchesStart });
 
-  const netNew = markUnsent(userId, matches);
+  const netNew = findUnsent(userId, matches);
   log("info", "warm_net_new", { userId, netNew: netNew.length });
 
   if (netNew.length > 0) {
     const digestStart = Date.now();
     await sendDealDigest(user, netNew);
+    // Only after a successful send: if it throws, the job retries and finds the same matches.
+    markSent(userId, netNew);
     log("info", "warm_digest_sent", { userId, items: netNew.length, durationMs: Date.now() - digestStart });
   }
 }
