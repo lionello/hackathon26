@@ -39,6 +39,8 @@ periodic sweep. The schema is created on first start.
 ## Required environment
 
 - `DATABASE_PATH` (SQLite file, default `data/flyerping.db`; `/data/flyerping.db` in compose)
+- `SQLITE_JOURNAL_MODE` (optional: `wal` (default), `delete` or `truncate`). WAL needs a local/block disk;
+  if the file lives on a network filesystem (EFS, Filestore, NFS) set `delete`. Exactly one process may use the file.
 - `PUBLIC_BASE_URL`
 - `SESSION_SECRET`
 - `CONSENTKEYS_ISSUER_URL`

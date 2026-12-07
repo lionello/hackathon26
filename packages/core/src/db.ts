@@ -9,12 +9,32 @@ import { schema } from "./schema.js";
 // Next may bundle this module more than once, so the connection lives on globalThis.
 const globalDb = globalThis as typeof globalThis & { __flyerDb?: DatabaseSync };
 
+const JOURNAL_MODES = ["wal", "delete", "truncate"] as const;
+export type JournalMode = (typeof JOURNAL_MODES)[number];
+
+/**
+ * Reads SQLITE_JOURNAL_MODE (default "wal"). WAL needs shared memory, so it only works when the
+ * file is on a local/block disk; on a network filesystem (EFS, Filestore, NFS) use "delete".
+ */
+export function resolveJournalMode(value: string | undefined): JournalMode {
+  const mode = (value?.trim().toLowerCase() || "wal") as JournalMode;
+  if (!JOURNAL_MODES.includes(mode)) {
+    throw new Error(`Invalid SQLITE_JOURNAL_MODE "${value}": expected one of ${JOURNAL_MODES.join(", ")}`);
+  }
+  return mode;
+}
+
 export function getDb(): DatabaseSync {
   if (!globalDb.__flyerDb) {
     const path = resolve(getOptionalEnv("DATABASE_PATH") || "data/flyerping.db");
     mkdirSync(dirname(path), { recursive: true });
     const db = new DatabaseSync(path);
-    db.exec("pragma journal_mode = wal; pragma synchronous = normal; pragma busy_timeout = 5000; pragma foreign_keys = on;");
+    const journalMode = resolveJournalMode(process.env.SQLITE_JOURNAL_MODE);
+    // synchronous=normal is only crash-safe with WAL; rollback-journal modes need full.
+    const synchronous = journalMode === "wal" ? "normal" : "full";
+    db.exec(
+      `pragma journal_mode = ${journalMode}; pragma synchronous = ${synchronous}; pragma busy_timeout = 5000; pragma foreign_keys = on;`
+    );
     db.exec(schema);
     globalDb.__flyerDb = db;
   }

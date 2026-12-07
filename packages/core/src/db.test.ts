@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -36,6 +37,32 @@ const item = (id: string): import("./types.js").FlyerItem => ({
 test("pragmas: foreign keys and WAL are on", () => {
   assert.equal(core.get<{ foreign_keys: number }>("pragma foreign_keys")?.foreign_keys, 1);
   assert.equal(core.get<{ journal_mode: string }>("pragma journal_mode")?.journal_mode, "wal");
+});
+
+test("resolveJournalMode defaults to wal, normalizes case and rejects unknown values", () => {
+  assert.equal(core.resolveJournalMode(undefined), "wal");
+  assert.equal(core.resolveJournalMode(""), "wal");
+  assert.equal(core.resolveJournalMode(" DELETE "), "delete");
+  assert.equal(core.resolveJournalMode("truncate"), "truncate");
+  assert.throws(() => core.resolveJournalMode("off"), /Invalid SQLITE_JOURNAL_MODE/);
+});
+
+test("SQLITE_JOURNAL_MODE is applied when the database is opened", () => {
+  const script = `
+    const { getDb } = await import(${JSON.stringify(new URL("./db.js", import.meta.url).href)});
+    const db = getDb();
+    const q = (p) => Object.values(db.prepare("pragma " + p).get())[0];
+    console.log(JSON.stringify({ journal: q("journal_mode"), sync: q("synchronous") }));
+  `;
+  const run = (mode: string) =>
+    JSON.parse(
+      execFileSync(process.execPath, ["--no-warnings", "--input-type=module", "-e", script], {
+        env: { ...process.env, SQLITE_JOURNAL_MODE: mode, DATABASE_PATH: join(dir, `${mode || "default"}.db`) },
+        encoding: "utf8"
+      })
+    );
+  assert.deepEqual(run(""), { journal: "wal", sync: 1 }, "wal + synchronous normal");
+  assert.deepEqual(run("delete"), { journal: "delete", sync: 2 }, "delete + synchronous full");
 });
 
 test("upsertUser is idempotent per sub and keeps an existing email", () => {
