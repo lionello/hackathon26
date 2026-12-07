@@ -10,7 +10,7 @@ export async function POST() {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  await enqueueWarmUserJob(session.userId);
+  enqueueWarmUserJob(session.userId);
   return NextResponse.json(
     { status: "queued", kind: "warm-user", userId: session.userId },
     { status: 202 }

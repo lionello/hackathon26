@@ -1,24 +1,14 @@
-import { getPool, getUserJobStatus } from "@flyer-watch/core";
+import { getUserJobStatus, listRecentJobs } from "@flyer-watch/core";
 import { triggerFetchForCurrentUser } from "../actions";
 import { LocalTime } from "../components/local-time";
 import { requireSession } from "../session";
 
 export const dynamic = "force-dynamic";
 
-type JobRow = {
-  id: string;
-  status: string;
-  attempts: number;
-  last_error: string | null;
-  run_after: Date;
-  updated_at: Date;
-  created_at: Date;
-};
-
 export default async function AdminPage() {
   const session = await requireSession();
-  const jobStatus = await getUserJobStatus(session.userId);
-  const jobs = await loadRecentJobs(session.userId);
+  const jobStatus = getUserJobStatus(session.userId);
+  const jobs = listRecentJobs(session.userId);
 
   return (
     <main className="shell">
@@ -96,16 +86,4 @@ export default async function AdminPage() {
       </section>
     </main>
   );
-}
-
-async function loadRecentJobs(userId: string): Promise<JobRow[]> {
-  const result = await getPool().query<JobRow>(
-    `select id, status, attempts, last_error, run_after, updated_at, created_at
-     from worker_jobs
-     where user_id = $1 and kind = 'warm-user'
-     order by updated_at desc
-     limit 10`,
-    [userId]
-  );
-  return result.rows;
 }

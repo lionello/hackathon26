@@ -1,11 +1,20 @@
-import { getPool } from "./db.js";
+import { all, newId, run } from "./db.js";
+import { notifyJobs } from "./events.js";
 
-export async function enqueueWarmUserJob(userId: string): Promise<void> {
-  await getPool().query(
-    "insert into worker_jobs(kind, user_id, payload) values ('warm-user', $1, '{}'::jsonb)",
-    [userId]
+export const MAX_JOB_ATTEMPTS = 5;
+export const JOB_RETRY_DELAY_MS = 5 * 60 * 1000;
+
+export function enqueueWarmUserJob(userId: string): void {
+  const now = Date.now();
+  run(
+    "insert into worker_jobs(id, kind, user_id, run_after, created_at, updated_at) values (?, 'warm-user', ?, ?, ?, ?)",
+    newId(),
+    userId,
+    now,
+    now,
+    now
   );
-  await getPool().query("select pg_notify('worker_jobs', $1)", [userId]);
+  notifyJobs();
 }
 
 export interface UserJobStatus {
@@ -19,16 +28,42 @@ interface JobStatusRow {
   updated_at: Date;
 }
 
-export async function getUserJobStatus(userId: string): Promise<UserJobStatus> {
-  const result = await getPool().query<JobStatusRow>(
-    `select status, last_error, updated_at
+export interface JobRow extends JobStatusRow {
+  id: string;
+  attempts: number;
+  run_after: Date;
+  created_at: Date;
+}
+
+interface StoredJobRow {
+  id: string;
+  status: string;
+  attempts: number;
+  last_error: string | null;
+  run_after: number;
+  updated_at: number;
+  created_at: number;
+}
+
+export function listRecentJobs(userId: string, limit = 10): JobRow[] {
+  return all<StoredJobRow>(
+    `select id, status, attempts, last_error, run_after, updated_at, created_at
      from worker_jobs
-     where user_id = $1 and kind = 'warm-user'
-     order by updated_at desc
-     limit 10`,
-    [userId]
-  );
-  return summarizeUserJobStatus(result.rows);
+     where user_id = ? and kind = 'warm-user'
+     order by updated_at desc, rowid desc
+     limit ?`,
+    userId,
+    limit
+  ).map((row) => ({
+    ...row,
+    run_after: new Date(row.run_after),
+    updated_at: new Date(row.updated_at),
+    created_at: new Date(row.created_at)
+  }));
+}
+
+export function getUserJobStatus(userId: string): UserJobStatus {
+  return summarizeUserJobStatus(listRecentJobs(userId));
 }
 
 export function summarizeUserJobStatus(rows: JobStatusRow[]): UserJobStatus {

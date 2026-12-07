@@ -37,6 +37,5 @@ COPY --from=build /app/apps/worker/dist ./apps/worker/dist
 COPY --from=build /app/apps/worker/package.json ./apps/worker/package.json
 COPY --from=build /app/packages/core/dist ./packages/core/dist
 COPY --from=build /app/packages/core/package.json ./packages/core/package.json
-COPY --from=build /app/db ./db
 COPY package.json pnpm-workspace.yaml ./
 CMD ["pnpm", "--filter", "@flyer-watch/web", "start"]

@@ -1,5 +1,4 @@
-import type { PoolClient } from "pg";
-import { getPool } from "./db.js";
+import { get, run } from "./db.js";
 import type { FlyerItem, FlyerSourceName } from "./types.js";
 
 export function cacheKey(query: string, parts: Record<string, unknown>): string {
@@ -7,11 +6,13 @@ export function cacheKey(query: string, parts: Record<string, unknown>): string 
 }
 
 export async function getCachedItems(source: FlyerSourceName, key: string): Promise<FlyerItem[] | null> {
-  const result = await getPool().query<{ payload: FlyerItem[] }>(
-    "select payload from source_cache where source = $1 and cache_key = $2 and expires_at > now()",
-    [source, key]
+  const row = get<{ payload: string }>(
+    "select payload from source_cache where source = ? and cache_key = ? and expires_at > ?",
+    source,
+    key,
+    Date.now()
   );
-  return result.rows[0]?.payload ?? null;
+  return row ? (JSON.parse(row.payload) as FlyerItem[]) : null;
 }
 
 export async function setCachedItems(
@@ -20,16 +21,22 @@ export async function setCachedItems(
   items: FlyerItem[],
   ttlSeconds: number
 ): Promise<void> {
-  await getPool().query(
-    `insert into source_cache(source, cache_key, payload, expires_at)
-     values ($1, $2, $3, now() + ($4 || ' seconds')::interval)
+  const now = Date.now();
+  run(
+    `insert into source_cache(source, cache_key, payload, expires_at, created_at, updated_at)
+     values (?, ?, ?, ?, ?, ?)
      on conflict(source, cache_key)
-     do update set payload = excluded.payload, expires_at = excluded.expires_at, updated_at = now()`,
-    [source, key, JSON.stringify(items), ttlSeconds]
+     do update set payload = excluded.payload, expires_at = excluded.expires_at, updated_at = excluded.updated_at`,
+    source,
+    key,
+    JSON.stringify(items),
+    now + ttlSeconds * 1000,
+    now,
+    now
   );
 }
 
-export async function purgeExpiredCache(client: PoolClient): Promise<number> {
-  const result = await client.query("delete from source_cache where expires_at <= now()");
-  return result.rowCount ?? 0;
+export function purgeExpiredCache(): number {
+  return run("delete from source_cache where expires_at <= ?", Date.now());
 }
+
